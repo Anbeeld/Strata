@@ -44,7 +44,7 @@ jobs:
       - name: Build Windows engine
         if: runner.os == 'Windows'
         shell: bash
-        run: bash tools/packaging/build_kvarn_demo.sh
+        run: bash tools/packaging/build_kvarn_demo.sh windows-x86_64
       - name: Build Linux engine
         if: runner.os == 'Linux'
         shell: bash
@@ -52,7 +52,7 @@ jobs:
           docker run --rm -e GITHUB_SHA -v "$PWD:/src" -w /src nvidia/cuda:13.0.2-devel-ubuntu24.04 bash -euxc '
             apt-get update
             apt-get install -y --no-install-recommends cmake ninja-build python3
-            bash tools/packaging/build_kvarn_demo.sh
+            bash tools/packaging/build_kvarn_demo.sh linux-x86_64
           '
       - name: Bundle and smoke-test demo
         run: python tools/packaging/kvarn_demo.py demo-engine dist

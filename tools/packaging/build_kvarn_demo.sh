@@ -2,11 +2,12 @@
 # Build the text-only CUDA engine for the portable KVarN demo.
 set -euo pipefail
 
-case "$OSTYPE" in
-    msys*) exe=strata.exe; target=windows-x86_64; driver=580.88; py=python; rpath=() ;;
-    linux*) exe=strata; target=linux-x86_64; driver=580.65; py=python3
+target=${1:?pass windows-x86_64 or linux-x86_64}
+case "$target" in
+    windows-x86_64) exe=strata.exe; driver=580.88; py=python; rpath=() ;;
+    linux-x86_64) exe=strata; driver=580.65; py=python3
         rpath=(-DCMAKE_BUILD_WITH_INSTALL_RPATH=ON '-DCMAKE_INSTALL_RPATH=$ORIGIN') ;;
-    *) echo "Unsupported KVarN demo build host: $OSTYPE" >&2; exit 1 ;;
+    *) echo "Unsupported KVarN demo build target: $target" >&2; exit 1 ;;
 esac
 
 cmake -S engine --preset cuda-compile -B build-demo \
