@@ -39,7 +39,7 @@ jobs:
         with:
           cuda: '13.0.2'
           method: network
-          sub-packages: '["nvcc", "crt", "cudart", "cublas", "cublas_dev", "thrust"]'
+          sub-packages: '["nvcc", "nvvm", "crt", "cudart", "cublas", "cublas_dev", "thrust"]'
           use-github-cache: 'false'
       - name: Build Windows engine
         if: runner.os == 'Windows'
