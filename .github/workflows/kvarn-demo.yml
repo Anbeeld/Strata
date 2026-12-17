@@ -78,7 +78,7 @@ jobs:
           env = os.environ.copy()
           env.pop("LD_LIBRARY_PATH", None)
           if os.name == "nt":
-              env["PATH"] = str(pathlib.Path(env["SystemRoot"]) / "System32")
+              env["PATH"] = str(pathlib.Path(env["SYSTEMROOT"]) / "System32")
           def query(flag):
               return subprocess.check_output([exe, flag], text=True, env=env, timeout=60).strip()
           if query("--geometry") != "q4_lite":
