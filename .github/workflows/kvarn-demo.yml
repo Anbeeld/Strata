@@ -51,7 +51,13 @@ jobs:
         if: runner.os == 'Windows'
         env:
           BUILD_JOBS: '2'
-        run: python tools/packaging/build_cuda_windows.py cuda13
+        shell: pwsh
+        run: |
+          # The build probes --geometry before the packager copies the CUDA DLLs.
+          $bin = Join-Path $env:CUDA_PATH 'bin'
+          $env:PATH = "$bin\x64;$bin;$env:PATH"
+          Get-Command cublas64_13.dll, cublasLt64_13.dll -ErrorAction Stop
+          python tools/packaging/build_cuda_windows.py cuda13
       - name: Build Linux engine
         if: runner.os == 'Linux'
         shell: bash
