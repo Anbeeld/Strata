@@ -88,6 +88,11 @@ def main(target):
         shutil.unpack_archive(control, root)
         package = root / "components" / "shapes" / "q4_lite" / "engine" / engine
         shutil.unpack_archive(source, package, filter="data")
+        if fmt == "zip":
+            # The engine tar uses Unix epoch timestamps. ZIP starts in 1980.
+            for path in package.rglob("*"):
+                if path.is_file() and path.stat().st_mtime == 0:
+                    os.utime(path, (315619200, 315619200))  # 1980-01-02 UTC, safe across time zones
         add_launcher(root)
         portable = package_terminal.write_archive(root, f"strata-kvarn-{name}", out, fmt)
         checked = smoke_terminal.extract(portable, work / "check")
