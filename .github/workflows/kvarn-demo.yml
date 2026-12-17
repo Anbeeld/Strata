@@ -1,4 +1,4 @@
-name: KVarN CUDA engines
+name: KVarN Terminal, server and CUDA engines
 
 on:
   push:
@@ -9,8 +9,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: kvarn-engine-${{ github.ref }}
+  group: kvarn-release-${{ github.ref }}
   cancel-in-progress: false
+
+# These engines were built from the same application tree in run 50152872320.
+env:
+  ENGINE_TAG: kvarn-2026-12-17.2
+  SUMS_SHA256: 0949371d538208536f909ed4dff50f452d0927aed5ff5d0d41ffa063e680d4c7
 
 jobs:
   build:
@@ -19,16 +24,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { runner: ubuntu-24.04, target: linux-x86_64 }
-          - { runner: windows-2022, target: windows-x86_64 }
+          - { runner: ubuntu-24.04, target: linux-x86_64, ext: tar.gz }
+          - { runner: windows-2022, target: windows-x86_64, ext: zip }
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 150
-    env:
-      SHAPE: q4_lite
-      MIN_RUNTIME: '0.1.81'
-      STRATA_KEEP_SYMBOLS: '0'
-      STRATA_CMAKE_EXTRA: -DSTRATA_BUILD_HY4_FLASH=OFF
-      OUT: engine-output
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
         with:
@@ -36,67 +35,25 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
-      - name: Set up MSVC
-        if: runner.os == 'Windows'
-        uses: ilammy/msvc-dev-cmd@a102174a2b586eec2ea151a69e6fd14404a8ce7c # v1.13.0
-      - name: Set up CUDA
-        if: runner.os == 'Windows'
-        uses: Jimver/cuda-toolkit@b8bf9c6c28f8a92fbb04dcfcaee872e60c57462d # v0.2.36
-        with:
-          cuda: '13.0.2'
-          method: network
-          sub-packages: '["nvcc", "nvvm", "crt", "cudart", "cublas", "cublas_dev", "thrust"]'
-          use-github-cache: 'false'
-      - name: Build Windows engine
-        if: runner.os == 'Windows'
+      - name: Fetch and verify the matching CUDA engine
         env:
-          BUILD_JOBS: '2'
-        shell: pwsh
-        run: |
-          # The build probes --geometry before the packager copies the CUDA DLLs.
-          $bin = Join-Path $env:CUDA_PATH 'bin'
-          $env:PATH = "$bin\x64;$bin;$env:PATH"
-          Get-Command cublas64_13.dll, cublasLt64_13.dll -ErrorAction Stop
-          python tools/packaging/build_cuda_windows.py cuda13
-      - name: Build Linux engine
-        if: runner.os == 'Linux'
+          GH_TOKEN: ${{ github.token }}
+          ENGINE: strata-q4-lite-0.1.83-${{ matrix.target }}-cuda-cuda13.tar.gz
         shell: bash
         run: |
-          docker run --rm --cpuset-cpus=0,1 -e SHAPE -e MIN_RUNTIME -e STRATA_KEEP_SYMBOLS \
-            -e STRATA_CMAKE_EXTRA -e OUT -e VARIANT=cuda13 -v "$PWD:/src" -w /src \
-            nvidia/cuda:13.0.2-devel-ubuntu24.04 bash -euxc '
-              apt-get update
-              apt-get install -y --no-install-recommends cmake ninja-build python3
-              bash tools/packaging/build_cuda_linux.sh
-            '
-      - name: Check packaged engine and archive it
-        shell: python
-        run: |
-          import json, os, pathlib, shutil, subprocess, sys
-          engine, = (p for p in pathlib.Path(os.environ["OUT"]).iterdir() if p.is_dir())
-          exe = engine / ("strata.exe" if os.name == "nt" else "strata")
-          env = os.environ.copy()
-          env.pop("LD_LIBRARY_PATH", None)
-          if os.name == "nt":
-              env["PATH"] = str(pathlib.Path(env["SYSTEMROOT"]) / "System32")
-          def query(flag):
-              return subprocess.check_output([exe, flag], text=True, env=env, timeout=60).strip()
-          if query("--geometry") != "q4_lite":
-              sys.exit("Unexpected engine geometry")
-          caps = json.loads(query("--kv-capabilities"))
-          expected = "2/2 3/2 3/3 4/3 4/4 5/4 5/5 6/4 6/5 6/6 7/5 7/6 7/7 8/5 8/6 8/7 8/8".split()
-          if caps.get("version") != 1 or sorted(caps["pairs"]) != expected:
-              sys.exit(f"Expected the default 17 KVarN pairs, got {caps}")
-          print("Verified q4_lite and all 17 default KVarN pairs")
-          subprocess.run([sys.executable, "tools/packaging/feed_tool.py", "pack-engine", engine, "--out", "dist"], check=True)
-          if os.name == "nt":
-              shutil.copy2(exe, "dist/strata.exe")
+          gh release download "$ENGINE_TAG" --repo "$GITHUB_REPOSITORY" --dir engines \
+            --pattern SHA256SUMS.txt --pattern "$ENGINE"
+          cd engines
+          echo "$SUMS_SHA256  SHA256SUMS.txt" | sha256sum -c -
+          awk -v file="$ENGINE" '$2 == file' SHA256SUMS.txt | sha256sum -c -
+      - name: Build and test Terminal, server and portable bundle
+        run: python tools/packaging/kvarn_portable.py ${{ matrix.target }}
       - uses: actions/upload-artifact@v4
         with:
-          name: kvarn-engine-${{ matrix.target }}
+          name: kvarn-runtime-${{ matrix.target }}
           path: |
-            dist/strata-*.tar.gz
-            dist/strata.exe
+            dist/strata-control-0.1.83-${{ matrix.target }}.${{ matrix.ext }}
+            dist/strata-kvarn-0.1.83-${{ matrix.target }}.${{ matrix.ext }}
           if-no-files-found: error
           compression-level: 0
 
@@ -109,22 +66,40 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          pattern: kvarn-engine-*
+          pattern: kvarn-runtime-*
           path: dist
           merge-multiple: true
-      - name: Publish prerelease
+      - name: Verify engine files and publish prerelease
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           cd dist
-          sha256sum strata-q4-lite-*-linux-x86_64-cuda-cuda13.tar.gz strata-q4-lite-*-windows-x86_64-cuda-cuda13.tar.gz strata.exe > SHA256SUMS.txt
-          gh release create "$GITHUB_REF_NAME" strata-q4-lite-*.tar.gz strata.exe SHA256SUMS.txt \
+          gh release download "$ENGINE_TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern SHA256SUMS.txt --pattern 'strata-q4-lite-*.tar.gz' --pattern strata.exe
+          echo "$SUMS_SHA256  SHA256SUMS.txt" | sha256sum -c -
+          sha256sum -c SHA256SUMS.txt
+          files=(
+            strata-{control,kvarn}-0.1.83-{windows-x86_64.zip,linux-x86_64.tar.gz}
+            strata-q4-lite-0.1.83-{windows,linux}-x86_64-cuda-cuda13.tar.gz
+            strata.exe
+          )
+          sha256sum "${files[@]}" > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" "${files[@]}" SHA256SUMS.txt \
             --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --title "Strata KVarN CUDA 13 (${GITHUB_REF_NAME#kvarn-})" \
             --notes-file - <<'NOTES'
-          Qwen4 CUDA 13 engines for Windows and Linux x86_64. Includes Precision Tail and the default 17 KVarN pairs.
+          **Download one `strata-kvarn` archive** for Windows or Linux x86-64. It includes the fork's Terminal, HTTP server, Python runtime and Qwen4 CUDA 13 engine with Precision Tail and the default 17 KVarN pairs. Model weights are separate.
 
-          Download the archive for your OS and keep the extracted libraries beside the engine. The separate `strata.exe` is for Windows installations with CUDA 13 cuBLAS, cuBLASLt and the Visual C++ runtime already available.
+          Extract the whole archive and open a terminal in the extracted folder. On Windows use a short path such as `C:\Strata`.
 
-          Run `strata --kv-capabilities` to list the compiled pairs. Use `--k kvarn6 --v kvarn4` for six-bit keys and four-bit values.
+          - Windows PowerShell — `.\strata.cmd launch --help`
+          - Linux — `./strata launch --help`
+
+          Use `--k kvarn6 --v kvarn4` for six-bit keys and four-bit values.
+
+          **Separate components** for existing installations
+
+          - `strata-control` bundles Terminal and the HTTP server with Python.
+          - `strata-q4-lite` bundles the engine with its runtime libraries.
+          - `strata.exe` is the Windows engine alone. It needs CUDA 13 cuBLAS, cuBLASLt and the Visual C++ runtime.
           NOTES
